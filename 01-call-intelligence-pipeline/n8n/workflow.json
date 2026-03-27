@@ -1,0 +1,181 @@
+{
+  "name": "Call Intelligence Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "call-intelligence",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first().json;\nconst analysis = payload.analysis;\nconst metadata = payload.metadata;\n\n// Route based on churn risk and escalation\nconst churnRisk = analysis.churn_risk;\nconst escalation = analysis.escalation_needed;\nconst intent = analysis.intent;\n\nreturn [{\n  json: {\n    ...payload,\n    routing: {\n      send_to_slack: churnRisk === 'high' || escalation === true,\n      send_to_notion: true,\n      priority: escalation ? 'URGENT' : churnRisk === 'high' ? 'HIGH' : 'NORMAL',\n      team: intent.includes('billing') ? 'billing-team' : \n            intent.includes('technical') ? 'tech-support' : 'general-support'\n    }\n  }\n}];"
+      },
+      "id": "route-logic",
+      "name": "Routing Logic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "slack-condition",
+              "leftValue": "={{ $json.routing.send_to_slack }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-slack",
+      "name": "Needs Slack Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "channel": "#call-alerts",
+        "text": "=🚨 *{{ $json.routing.priority }} CALL ALERT*\n\n*Intent:* {{ $json.analysis.intent }}\n*Churn Risk:* {{ $json.analysis.churn_risk }}\n*Sentiment:* {{ $json.analysis.sentiment }} ({{ $json.analysis.sentiment_score }})\n*Escalation Needed:* {{ $json.analysis.escalation_needed }}\n\n*Summary:*\n{{ $json.analysis.summary }}\n\n*Action Items:*\n{{ $json.analysis.action_items.join('\\n• ') }}\n\n*Outcome:* {{ $json.analysis.key_entities.outcome }}\n_Processed at: {{ $json.metadata.processed_at }}_",
+        "otherOptions": {}
+      },
+      "id": "slack-alert",
+      "name": "Slack Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_DATABASE_ID }}",
+          "mode": "id"
+        },
+        "title": "=Call Analysis - {{ $json.analysis.intent }} - {{ $json.metadata.processed_at }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Intent",
+              "textValue": "={{ $json.analysis.intent }}"
+            },
+            {
+              "key": "Churn Risk",
+              "textValue": "={{ $json.analysis.churn_risk }}"
+            },
+            {
+              "key": "Sentiment",
+              "textValue": "={{ $json.analysis.sentiment }}"
+            },
+            {
+              "key": "Outcome",
+              "textValue": "={{ $json.analysis.key_entities.outcome }}"
+            },
+            {
+              "key": "Summary",
+              "textValue": "={{ $json.analysis.summary }}"
+            },
+            {
+              "key": "Escalation",
+              "checkboxValue": "={{ $json.analysis.escalation_needed }}"
+            },
+            {
+              "key": "Priority",
+              "textValue": "={{ $json.routing.priority }}"
+            },
+            {
+              "key": "Team",
+              "textValue": "={{ $json.routing.team }}"
+            },
+            {
+              "key": "Source File",
+              "textValue": "={{ $json.metadata.source_file }}"
+            }
+          ]
+        }
+      },
+      "id": "notion-log",
+      "name": "Log to Notion DB",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.all();\nconst analysis = data[0].json.analysis;\n\n// Weekly aggregation prep — tag for reporting\nconst reportTag = {\n  week: new Date().toISOString().slice(0, 10),\n  intent_bucket: analysis.intent,\n  risk_bucket: analysis.churn_risk,\n  outcome: analysis.key_entities?.outcome\n};\n\nreturn [{ json: { ...data[0].json, report_tag: reportTag, status: 'processed' } }];"
+      },
+      "id": "finalize",
+      "name": "Finalize & Tag",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, intent: $json.analysis.intent, priority: $json.routing.priority, processed_at: $json.metadata.processed_at }) }}"
+      },
+      "id": "respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [[{ "node": "Routing Logic", "type": "main", "index": 0 }]]
+    },
+    "Routing Logic": {
+      "main": [[{ "node": "Needs Slack Alert?", "type": "main", "index": 0 }]]
+    },
+    "Needs Slack Alert?": {
+      "main": [
+        [{ "node": "Slack Alert", "type": "main", "index": 0 }],
+        [{ "node": "Log to Notion DB", "type": "main", "index": 0 }]
+      ]
+    },
+    "Slack Alert": {
+      "main": [[{ "node": "Log to Notion DB", "type": "main", "index": 0 }]]
+    },
+    "Log to Notion DB": {
+      "main": [[{ "node": "Finalize & Tag", "type": "main", "index": 0 }]]
+    },
+    "Finalize & Tag": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "pinData": {},
+  "versionId": "1.0.0",
+  "triggerCount": 1,
+  "tags": ["genai", "nlp", "telecom", "call-analytics"]
+}

@@ -1,0 +1,164 @@
+{
+  "name": "Smart Document RAG - Ingest & Query Orchestrator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rag-ingest-notify",
+        "responseMode": "responseNode"
+      },
+      "id": "ingest-webhook",
+      "name": "Ingest Complete Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 200]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rag-query",
+        "responseMode": "responseNode"
+      },
+      "id": "query-webhook",
+      "name": "Query Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Document ingestion complete — route based on tags\nconst doc = $input.first().json;\nconst tags = doc.tags || [];\nconst isUrgent = tags.includes('urgent') || tags.includes('priority');\n\nreturn [{ json: { ...doc, is_urgent: isUrgent, notify_channel: isUrgent ? '#urgent-docs' : '#document-inbox' } }];"
+      },
+      "id": "ingest-router",
+      "name": "Ingest Router",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 200]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "channel": "={{ $json.notify_channel }}",
+        "text": "=📄 *New Document Indexed*\n\n*Name:* {{ $json.doc_name }}\n*Type:* {{ $json.file_type }}\n*Chunks:* {{ $json.chunk_count }}\n*Tags:* {{ $json.tags?.join(', ') || 'none' }}\n*Doc ID:* `{{ $json.doc_id }}`\n*Indexed At:* {{ $json.indexed_at }}\n\nReady for queries at `/query` endpoint."
+      },
+      "id": "slack-ingest-notify",
+      "name": "Slack: Doc Indexed",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [680, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.RAG_API_URL }}/query",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "question", "value": "={{ $json.body.question }}" },
+            { "name": "doc_id", "value": "={{ $json.body.doc_id }}" },
+            { "name": "top_k", "value": "={{ $json.body.top_k || 5 }}" }
+          ]
+        },
+        "options": { "timeout": 30000 }
+      },
+      "id": "rag-query-call",
+      "name": "Call RAG API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "const result = $input.first().json;\nconst reqBody = $('Query Webhook').first().json.body;\n\n// Format response\nconst formatted = {\n  question: reqBody.question,\n  answer: result.answer,\n  confidence: result.confidence,\n  source_count: result.sources?.length || 0,\n  sources: result.sources?.map(s => `${s.doc_name} (chunk #${s.chunk_index}, score: ${s.score})`),\n  timestamp: new Date().toISOString()\n};\n\nreturn [{ json: formatted }];"
+      },
+      "id": "format-rag-response",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 500]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.confidence }}",
+              "rightValue": "low",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "confidence-check",
+      "name": "Low Confidence?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 500]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "channel": "#rag-alerts",
+        "text": "=⚠️ *Low Confidence RAG Response*\n\n*Question:* {{ $json.question }}\n*Confidence:* {{ $json.confidence }}\n*Answer:* {{ $json.answer.slice(0, 300) }}...\n\n_Consider adding more relevant documents to improve coverage._"
+      },
+      "id": "low-confidence-alert",
+      "name": "Alert: Low Confidence",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "respond-ingest",
+      "name": "Respond Ingest",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "respond-query",
+      "name": "Respond Query",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1120, 600]
+    }
+  ],
+  "connections": {
+    "Ingest Complete Webhook": {
+      "main": [[{ "node": "Ingest Router", "type": "main", "index": 0 }]]
+    },
+    "Ingest Router": {
+      "main": [[{ "node": "Slack: Doc Indexed", "type": "main", "index": 0 }]]
+    },
+    "Slack: Doc Indexed": {
+      "main": [[{ "node": "Respond Ingest", "type": "main", "index": 0 }]]
+    },
+    "Query Webhook": {
+      "main": [[{ "node": "Call RAG API", "type": "main", "index": 0 }]]
+    },
+    "Call RAG API": {
+      "main": [[{ "node": "Format Response", "type": "main", "index": 0 }]]
+    },
+    "Format Response": {
+      "main": [[{ "node": "Low Confidence?", "type": "main", "index": 0 }]]
+    },
+    "Low Confidence?": {
+      "main": [
+        [{ "node": "Alert: Low Confidence", "type": "main", "index": 0 }],
+        [{ "node": "Respond Query", "type": "main", "index": 0 }]
+      ]
+    },
+    "Alert: Low Confidence": {
+      "main": [[{ "node": "Respond Query", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": ["rag", "genai", "documents", "vector-search"]
+}

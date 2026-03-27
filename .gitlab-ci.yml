@@ -1,0 +1,137 @@
+stages:
+  - lint
+  - test
+  - validate-workflows
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  PYTHON_VERSION: "3.11"
+
+cache:
+  paths:
+    - .cache/pip
+
+# ─── Lint ────────────────────────────────────────────────────────────────────
+
+lint:python:
+  stage: lint
+  image: python:3.11-slim
+  before_script:
+    - pip install flake8 black isort --quiet
+  script:
+    - echo "Running flake8..."
+    - flake8 . --max-line-length=120 --exclude=venv,.venv,__pycache__ --statistics
+    - echo "Checking black formatting..."
+    - black --check --diff . --exclude='/(venv|\.venv|__pycache__)/'
+  allow_failure: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+# ─── Test ─────────────────────────────────────────────────────────────────────
+
+test:call-pipeline:
+  stage: test
+  image: python:3.11-slim
+  before_script:
+    - pip install -r 01-call-intelligence-pipeline/requirements.txt --quiet
+  script:
+    - echo "Testing call processor imports and structure..."
+    - python -c "
+import sys
+sys.path.insert(0, '01-call-intelligence-pipeline/src')
+import ast
+with open('01-call-intelligence-pipeline/src/call_processor.py') as f:
+    ast.parse(f.read())
+print('✓ call_processor.py syntax OK')
+"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+test:research-agent:
+  stage: test
+  image: python:3.11-slim
+  script:
+    - echo "Testing research agent syntax..."
+    - python -c "
+import ast
+with open('02-autonomous-research-agent/src/research_agent.py') as f:
+    ast.parse(f.read())
+print('✓ research_agent.py syntax OK')
+"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+test:rag-pipeline:
+  stage: test
+  image: python:3.11-slim
+  script:
+    - echo "Testing RAG pipeline syntax..."
+    - python -c "
+import ast
+for f in ['03-smart-document-rag-pipeline/src/ingest.py', '03-smart-document-rag-pipeline/api/query_api.py']:
+    with open(f) as fh:
+        ast.parse(fh.read())
+    print(f'✓ {f} syntax OK')
+"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+# ─── Validate N8N Workflows ───────────────────────────────────────────────────
+
+validate:n8n-workflows:
+  stage: validate-workflows
+  image: python:3.11-slim
+  script:
+    - echo "Validating N8N workflow JSON files..."
+    - python -c "
+import json, glob, sys
+
+workflow_files = glob.glob('**/n8n/workflow.json', recursive=True)
+errors = []
+
+for path in workflow_files:
+    try:
+        with open(path) as f:
+            w = json.load(f)
+        
+        # Basic structure checks
+        assert 'nodes' in w, f'{path}: missing nodes'
+        assert 'connections' in w, f'{path}: missing connections'
+        assert len(w['nodes']) > 0, f'{path}: no nodes defined'
+        
+        # Check all connection targets exist
+        node_ids = {n['id'] for n in w['nodes']}
+        for src, conns in w['connections'].items():
+            for branch in conns.get('main', []):
+                for conn in branch:
+                    target = conn.get('node')
+                    assert target in [n['name'] for n in w['nodes']], \
+                        f'{path}: connection target \"{target}\" not found'
+        
+        print(f'✓ {path} — {len(w[\"nodes\"])} nodes, valid')
+    except Exception as e:
+        errors.append(f'✗ {path}: {e}')
+
+if errors:
+    for e in errors:
+        print(e)
+    sys.exit(1)
+
+print(f'All {len(workflow_files)} N8N workflows validated.')
+"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+
+# ─── Summary ──────────────────────────────────────────────────────────────────
+
+report:summary:
+  stage: validate-workflows
+  image: python:3.11-slim
+  script:
+    - echo "=== Repository Summary ==="
+    - find . -name "*.py" | grep -v __pycache__ | xargs wc -l | tail -1
+    - echo "N8N Workflows:$(find . -name 'workflow.json' | wc -l)"
+    - echo "Python modules:$(find . -name '*.py' | grep -v __pycache__ | wc -l)"
+    - echo "Projects:$(ls -d */ | grep -v cache | wc -l)"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'

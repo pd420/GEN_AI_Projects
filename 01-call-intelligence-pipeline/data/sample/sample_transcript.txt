@@ -1,0 +1,25 @@
+Agent: Thank you for calling Spectrum Support. My name is Alex. How can I help you today?
+
+Customer: Hi Alex, I've been a customer for 6 years and I'm really frustrated. My internet has been dropping every night for the past two weeks. I've called three times already and no one has fixed it. I'm actually thinking about switching to AT&T at this point.
+
+Agent: I'm really sorry to hear that, and I completely understand your frustration. Six years is a long time, and you deserve reliable service. Let me pull up your account right now.
+
+Customer: Account number is 7734-Alpha. And honestly, I'm paying $120 a month for this. I shouldn't be having these issues.
+
+Agent: I can see your account, and I can see you've had three trouble tickets opened in the last 14 days — all related to intermittent connectivity. I sincerely apologize that this hasn't been resolved. I can see the issue is being flagged as a node-level problem in your area, which is something our field team needs to physically fix.
+
+Customer: So what does that mean for me? Am I just supposed to keep suffering?
+
+Agent: Absolutely not. Here's what I'm going to do. First, I'm escalating this to our tier-3 technical team with urgent priority — they'll contact you within 24 hours to schedule a technician visit at your convenience. Second, I'd like to apply a $60 service credit to your account for the inconvenience of the past two weeks. And third, I can lock in your current rate for the next 12 months so you won't see any price increases.
+
+Customer: Okay... that sounds reasonable. The $60 credit is appreciated. Will the technician actually fix it this time though?
+
+Agent: I'm going to personally note in the ticket that this is your fourth contact and that a supervisor review is required after the technician visit. That means if the issue persists, it goes directly to our network engineering team. I want to make sure this is actually resolved.
+
+Customer: Alright. I'll give it one more shot. But if this isn't fixed by next week, I'm done.
+
+Agent: That's completely fair, and I respect that. You'll receive a confirmation SMS with your escalation ticket number and the technician scheduling link within the hour. Is there anything else I can help you with today?
+
+Customer: No, that's it. Thank you.
+
+Agent: Thank you for your patience and for giving us the chance to make this right. Have a good day.

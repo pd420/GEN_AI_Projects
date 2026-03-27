@@ -1,0 +1,141 @@
+{
+  "name": "Autonomous Research Agent - Report Delivery",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "research-delivery",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Research Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst wordCount = data.metadata?.word_count || 0;\nconst sourceCount = data.metadata?.source_count || 0;\n\n// Convert markdown to HTML for email\nconst md = data.report_markdown || '';\nconst htmlBody = md\n  .replace(/^## (.+)$/gm, '<h2>$1</h2>')\n  .replace(/^### (.+)$/gm, '<h3>$1</h3>')\n  .replace(/^# (.+)$/gm, '<h1>$1</h1>')\n  .replace(/^\\* (.+)$/gm, '<li>$1</li>')\n  .replace(/^- (.+)$/gm, '<li>$1</li>')\n  .replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>')\n  .replace(/\\n\\n/g, '</p><p>')\n  .replace(/\\n/g, '<br/>');\n\nconst emailHtml = `\n<html><body style=\"font-family: Georgia, serif; max-width: 800px; margin: 0 auto; padding: 20px; color: #1a1a1a;\">\n<div style=\"background: #f8f9fa; border-left: 4px solid #2563eb; padding: 16px; margin-bottom: 24px;\">\n  <h2 style=\"margin:0; color: #2563eb;\">Research Report Complete</h2>\n  <p style=\"margin:4px 0 0;\">Topic: <strong>${data.topic}</strong></p>\n  <p style=\"margin:4px 0 0; color: #666; font-size:14px;\">${wordCount} words · ${sourceCount} sources · ${data.metadata?.generated_at}</p>\n</div>\n<div style=\"line-height: 1.7;\">${htmlBody}</div>\n</body></html>`;\n\nreturn [{ json: { ...data, email_html: emailHtml } }];"
+      },
+      "id": "format-email",
+      "name": "Format for Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.delivery_channel }}",
+              "rightValue": "slack",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "channel-router",
+      "name": "Channel Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "channel": "#research-reports",
+        "text": "=📊 *New Research Report Ready*\n\n*Topic:* {{ $json.topic }}\n*Sources:* {{ $json.metadata.source_count }}\n*Word Count:* {{ $json.metadata.word_count }}\n*Generated:* {{ $json.metadata.generated_at }}\n\n```{{ $json.report_markdown.slice(0, 800) }}...```\n\n_Full report attached as file._"
+      },
+      "id": "slack-delivery",
+      "name": "Send to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "fromEmail": "research-agent@yourdomain.com",
+        "toEmail": "={{ $env.REPORT_RECIPIENT_EMAIL }}",
+        "subject": "=Research Report: {{ $json.topic }}",
+        "emailType": "html",
+        "html": "={{ $json.email_html }}"
+      },
+      "id": "email-delivery",
+      "name": "Send Email Report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "databaseId": {
+          "__rl": true,
+          "value": "={{ $env.NOTION_RESEARCH_DB_ID }}",
+          "mode": "id"
+        },
+        "title": "=Research: {{ $json.topic }}",
+        "propertiesUi": {
+          "propertyValues": [
+            { "key": "Topic", "textValue": "={{ $json.topic }}" },
+            { "key": "Word Count", "numberValue": "={{ $json.metadata.word_count }}" },
+            { "key": "Source Count", "numberValue": "={{ $json.metadata.source_count }}" },
+            { "key": "Generated At", "textValue": "={{ $json.metadata.generated_at }}" },
+            { "key": "Status", "textValue": "Complete" }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            {
+              "type": "paragraph",
+              "textContent": "={{ $json.report_markdown.slice(0, 2000) }}"
+            }
+          ]
+        }
+      },
+      "id": "notion-archive",
+      "name": "Archive in Notion",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"success\": true, \"topic\": \"{{ $json.topic }}\", \"word_count\": {{ $json.metadata.word_count }}, \"delivered_to\": \"{{ $json.delivery_channel }}\" }"
+      },
+      "id": "respond",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Research Webhook": {
+      "main": [[{ "node": "Format for Email", "type": "main", "index": 0 }]]
+    },
+    "Format for Email": {
+      "main": [[{ "node": "Channel Router", "type": "main", "index": 0 }]]
+    },
+    "Channel Router": {
+      "main": [
+        [{ "node": "Send to Slack", "type": "main", "index": 0 }],
+        [{ "node": "Send Email Report", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send to Slack": {
+      "main": [[{ "node": "Archive in Notion", "type": "main", "index": 0 }]]
+    },
+    "Send Email Report": {
+      "main": [[{ "node": "Archive in Notion", "type": "main", "index": 0 }]]
+    },
+    "Archive in Notion": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": ["genai", "research", "agentic", "llm"]
+}
